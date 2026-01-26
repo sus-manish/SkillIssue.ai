@@ -30,13 +30,16 @@ The system uses a sophisticated data pipeline powered by the Pathway Streaming E
 - Processing Layer: Performs stream joins (GPS + Traffic), computes ETAs with rolling windows, and detects anomalies like route deviations.
 - Output Layer: Powers live dashboards via WebSockets, sends push notifications, and feeds a Document Store for RAG-based customer queries.
 
-### System Architecture
+## System Architecture
 producer.py → generates orders
+
 pipeline.py → assigns warehouse + vehicle
+
 server.py → serves map UI
+
 browser → displays live simulation
 
-### What this does
+## What this does
 This system mimics how companies like Amazon, Flipkart, or Swiggy manage logistics:
 - Orders are generated in real time
 - Each order is placed within a 50 km radius of a warehouse

@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Track Your Delivery</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<style>
+html, body { height:100%; margin:0; font-family:Arial; }
+#map {
+  position:absolute;
+  left:260px;
+  top:0;
+  right:0;
+  bottom:0;
+}
+/* Left panel */
+.sidebar {
+  position:absolute;
+  left:0;
+  top:0;
+  bottom:0;
+  width:260px;
+  background:white;
+  box-shadow:2px 0 10px rgba(0,0,0,0.1);
+  padding:20px;
+  z-index:1000;
+  overflow-y:auto;
+}
+.sidebar h2 { margin-top:0; }
+input {
+  width:100%;
+  padding:8px;
+  margin-top:6px;
+  border-radius:6px;
+  border:1px solid #ccc;
+  box-sizing:border-box;
+}
+button {
+  width:100%;
+  margin-top:8px;
+  padding:8px;
+  border-radius:6px;
+  border:none;
+  background:#2c3e50;
+  color:white;
+  cursor:pointer;
+}
+button:hover { background:#1a242f; }
+button:disabled { 
+  background:#95a5a6; 
+  cursor:not-allowed;
+}
+.info { margin-top:12px; font-size:14px; }
+.status { margin-top:10px; font-weight:bold; }
+.details { 
+  margin-top:15px; 
+  padding:10px; 
+  background:#f8f9fa; 
+  border-radius:6px;
+  font-size:13px;
+}
+.details div { margin:5px 0; }
+.back-link {
+  margin-top:15px;
+  padding:10px;
+  background:#e8f4f8;
+  border-radius:6px;
+  text-align:center;
+}
+.back-link a {
+  color:#2c3e50;
+  text-decoration:none;
+  font-weight:600;
+}
+.back-link a:hover {
+  text-decoration:underline;
+}
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <h2>📦 Track Order</h2>
+  <div>Enter Tracking Number</div>
+  <input type="text" id="orderInput" placeholder="ORD-XXXXXX">
+  <button onclick="trackOrder()" id="trackBtn">Track</button>
+  <div class="info">Vehicle: <span id="vehicle">—</span></div>
+  <div class="info">ETA: <span id="eta">—</span></div>
+  <div class="status" id="status">Ready to track orders</div>
+  <div class="details" id="details" style="display:none;"></div>
+  <div class="back-link">
+    <a href="/map.html">← Back to Dashboard</a>
+  </div>
+</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+let map = L.map('map').setView([18.5074, 73.8077], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+let vehicleMarker = null;
+let routeLine = null;
+let warehouseMarker = null;
+let customerMarker = null;
+let timer = null;
+let currentOrder = null;
+
+// Create warehouse marker
+const warehouseIcon = L.divIcon({
+  html: '<div style="background:#e74c3c; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3); font-size:16px;">🏭</div>',
+  className: '',
+  iconSize: [30, 30]
+});
+
+// Create vehicle icon
+function getVehicleIcon(vehicleType) {
+  const icons = {
+    'Bike': '🏍️',
+    'Van': '🚐',
+    'Truck': '🚛'
+  };
+  const colors = {
+    'Bike': '#10b981',
+    'Van': '#3b82f6',
+    'Truck': '#f59e0b'
+  };
+  const icon = icons[vehicleType] || '🚚';
+  const color = colors[vehicleType] || '#3498db';
+  
+  return L.divIcon({
+    html: `<div style="background:${color}; width:35px; height:35px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:3px solid white; box-shadow:0 2px 8px rgba(0,0,0,0.3); font-size:18px;">${icon}</div>`,
+    className: '',
+    iconSize: [35, 35]
+  });
+}
+
+// Create customer marker
+const customerIcon = L.divIcon({
+  html: '<div style="background:#667eea; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3); font-size:16px;">📍</div>',
+  className: '',
+  iconSize: [30, 30]
+});
+
+/* Find order from backend API */
+async function trackOrder() {
+  const orderId = document.getElementById("orderInput").value.trim();
+  if (!orderId) {
+    showStatus("❌ Please enter an order ID", "red");
+    return;
+  }
+
+  const trackBtn = document.getElementById("trackBtn");
+  trackBtn.disabled = true;
+  trackBtn.innerText = "Searching...";
+  
+  showStatus("🔍 Searching for order...", "orange");
+
+  try {
+    // Fetch from backend API
+    const response = await fetch("/api/orders?" + Date.now());
+    
+    if (!response.ok) {
+      throw new Error(`Server returned ${response.status}: ${response.statusText}`);
+    }
+    
+    const text = await response.text();
+    
+    if (!text.trim()) {
+      trackBtn.disabled = false;
+      trackBtn.innerText = "Track";
+      showStatus("⏳ No orders yet", "orange");
+      return;
+    }
+
+    let found = null;
+    const lines = text.trim().split("\n");
+    
+    for (const line of lines) {
+      try {
+        const order = JSON.parse(line);
+        if (order.order_id === orderId) {
+          found = order;
+          break;
+        }
+      } catch (e) {
+        console.error("Failed to parse order line:", e);
+      }
+    }
+
+    trackBtn.disabled = false;
+    trackBtn.innerText = "Track";
+
+    if (!found) {
+      showStatus("❌ Order not found", "red");
+      hideDetails();
+      return;
+    }
+
+    currentOrder = found;
+    displayOrderInfo(found);
+    animateVehicle(found);
+    
+  } catch (error) {
+    trackBtn.disabled = false;
+    trackBtn.innerText = "Track";
+    console.error("Error fetching orders:", error);
+    showStatus("❌ Cannot connect to server", "red");
+  }
+}
+
+/* Display order information */
+function displayOrderInfo(order) {
+  document.getElementById("vehicle").innerText = order.vehicle || "Unknown";
+  
+  const detailsDiv = document.getElementById("details");
+  detailsDiv.style.display = "block";
+  detailsDiv.innerHTML = `
+    <div><strong>Order ID:</strong> ${order.order_id}</div>
+    <div><strong>Customer:</strong> ${order.customer_name || "N/A"}</div>
+    <div><strong>Weight:</strong> ${order.weight_kg || "—"} kg</div>
+    <div><strong>Items:</strong> ${order.items ? order.items.split('|').filter(Boolean).length : "—"}</div>
+    <div><strong>Distance:</strong> ${order.distance_km ? order.distance_km.toFixed(2) : "—"} km</div>
+    <div><strong>Warehouse:</strong> ${order.warehouse_name || "N/A"}</div>
+  `;
+}
+
+function hideDetails() {
+  document.getElementById("details").style.display = "none";
+}
+
+function showStatus(message, color) {
+  const statusDiv = document.getElementById("status");
+  statusDiv.innerText = message;
+  statusDiv.style.color = color;
+}
+
+/* Animate vehicle movement with OSRM routing */
+async function animateVehicle(order) {
+  // Clear previous animation
+  clearInterval(timer);
+  if (vehicleMarker) map.removeLayer(vehicleMarker);
+  if (routeLine) map.removeLayer(routeLine);
+  if (warehouseMarker) map.removeLayer(warehouseMarker);
+  if (customerMarker) map.removeLayer(customerMarker);
+
+  // Parse coordinates
+  const customerLat = parseFloat(order.customer_lat);
+  const customerLon = parseFloat(order.customer_lon);
+
+  if (isNaN(customerLat) || isNaN(customerLon)) {
+    showStatus("❌ Invalid customer coordinates", "red");
+    return;
+  }
+
+  // Get warehouse coordinates
+  let warehouseLat = 18.5074;
+  let warehouseLon = 73.8077;
+  
+  // Try to load warehouse config to get actual warehouse location
+  try {
+    const configRes = await fetch("/api/warehouse_config?" + Date.now());
+    if (configRes.ok) {
+      const config = await configRes.json();
+      if (order.warehouse_id && config.warehouses && config.warehouses[order.warehouse_id]) {
+        const wh = config.warehouses[order.warehouse_id];
+        warehouseLat = wh.lat;
+        warehouseLon = wh.lon;
+        console.log(`✅ Using warehouse location: ${wh.name}`);
+      }
+    }
+  } catch (e) {
+    console.log("⚠️ Could not load warehouse config, using default location");
+  }
+
+  const start = [warehouseLat, warehouseLon];
+  const end = [customerLat, customerLon];
+
+  // Add warehouse marker
+  warehouseMarker = L.marker(start, { icon: warehouseIcon })
+    .addTo(map)
+    .bindPopup(`🏭 ${order.warehouse_name || "Warehouse"}`);
+
+  // Add customer marker
+  customerMarker = L.marker(end, { icon: customerIcon })
+    .addTo(map)
+    .bindPopup(`📍 Delivery Location`);
+
+  // Get route from OSRM
+  let routeCoordinates = [start, end];
+  let totalDuration = (order.eta_minutes || 20) * 60;
+
+  try {
+    const response = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${warehouseLon},${warehouseLat};${customerLon},${customerLat}?overview=full&geometries=geojson`
+    );
+    const data = await response.json();
+    
+    if (data.routes && data.routes[0]) {
+      routeCoordinates = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+      totalDuration = data.routes[0].duration;
+      console.log(`✅ Got OSRM route with ${routeCoordinates.length} points, duration: ${Math.floor(totalDuration/60)}min`);
+    }
+  } catch (e) {
+    console.log("⚠️ OSRM unavailable, using direct route");
+  }
+
+  // Draw route line
+  routeLine = L.polyline(routeCoordinates, {
+    color: '#3498db',
+    weight: 4,
+    opacity: 0.7
+  }).addTo(map);
+
+  // Fit map to show entire route
+  const bounds = L.latLngBounds([start, end]);
+  map.fitBounds(bounds, { padding: [50, 50] });
+
+  // Normalize vehicle type
+  let vehicleType = order.vehicle || "Bike";
+  if (typeof vehicleType === 'string') {
+    vehicleType = vehicleType.charAt(0).toUpperCase() + vehicleType.slice(1).toLowerCase();
+    if (!['Bike', 'Van', 'Truck'].includes(vehicleType)) {
+      vehicleType = 'Bike';
+    }
+  }
+
+  // Create vehicle marker
+  vehicleMarker = L.marker(start, { 
+    icon: getVehicleIcon(vehicleType),
+    zIndexOffset: 1000 
+  }).addTo(map).bindPopup(`🚚 ${vehicleType} - ${order.order_id}`).openPopup();
+
+  // Animation settings
+  const speedMultiplier = 30; // Speed up animation
+  const totalPoints = routeCoordinates.length;
+  const stepDuration = (totalDuration * 1000 / totalPoints) / speedMultiplier;
+
+  let currentPointIndex = 0;
+
+  showStatus("🚚 In Transit", "green");
+
+  timer = setInterval(() => {
+    currentPointIndex++;
+
+    if (currentPointIndex >= routeCoordinates.length) {
+      // Delivery complete
+      clearInterval(timer);
+      showStatus("✅ Delivered!", "blue");
+      document.getElementById("eta").innerText = "0m 0s";
+      vehicleMarker.setPopupContent(`✅ ${order.order_id} Delivered!`).openPopup();
+      return;
+    }
+
+    // Update vehicle position
+    vehicleMarker.setLatLng(routeCoordinates[currentPointIndex]);
+    
+    // Update ETA
+    const remainingPoints = routeCoordinates.length - currentPointIndex;
+    const remainingSeconds = Math.max(0, Math.floor(remainingPoints * stepDuration / 1000));
+    const mins = Math.floor(remainingSeconds / 60);
+    const secs = remainingSeconds % 60;
+    document.getElementById("eta").innerText = `${mins}m ${secs}s`;
+
+  }, stepDuration);
+}
+
+// Allow Enter key to track
+document.getElementById("orderInput").addEventListener("keypress", function(e) {
+  if (e.key === "Enter") {
+    trackOrder();
+  }
+});
+</script>
+</body>
+</html>

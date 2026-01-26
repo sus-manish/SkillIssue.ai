@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Delivery Route Tracker</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+    #container { display: flex; height: 100vh; }
+    #sidebar {
+      width: 350px;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(10px);
+      overflow-y: auto;
+      box-shadow: 2px 0 20px rgba(0,0,0,0.1);
+      z-index: 1000;
+    }
+    #map { flex: 1; height: 100vh; }
+
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 20px;
+    }
+    .header h1 { font-size: 24px; margin-bottom: 8px; }
+    .header p { font-size: 14px; opacity: 0.9; }
+
+    .stats { padding: 20px; border-bottom: 1px solid #e5e7eb; }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    .stat-card {
+      background: #f9fafb;
+      padding: 12px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .stat-value { font-size: 24px; font-weight: bold; color: #667eea; }
+    .stat-label { font-size: 12px; color: #6b7280; margin-top: 4px; }
+
+    .fleet-status {
+      background: #f9fafb;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .fleet-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #6b7280;
+      margin-bottom: 8px;
+    }
+    .vehicle-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      margin-bottom: 4px;
+      background: white;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    .vehicle-available { border-left: 3px solid #10b981; }
+    .vehicle-busy { border-left: 3px solid #ef4444; }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 4px;
+    }
+    .dot-available { background: #10b981; }
+    .dot-busy { background: #ef4444; }
+
+    .orders-section { padding: 20px; }
+    .orders-title { font-size: 18px; font-weight: 600; margin-bottom: 15px; color: #1f2937; }
+
+    .order-card {
+      background: white;
+      border: 2px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 15px;
+      margin-bottom: 12px;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    .order-card:hover {
+      border-color: #667eea;
+      box-shadow: 0 4px 12px rgba(102, 126, 234, 0.2);
+      transform: translateY(-2px);
+    }
+    .order-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .order-id { font-weight: 600; font-size: 14px; }
+    .vehicle-badge {
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      color: white;
+    }
+    .vehicle-bike { background: #10b981; }
+    .vehicle-van { background: #3b82f6; }
+    .vehicle-truck { background: #f59e0b; }
+    .order-detail { font-size: 12px; color: #6b7280; margin-top: 6px; }
+
+    .leaflet-popup-content-wrapper { border-radius: 12px; }
+    .popup-content { font-size: 13px; }
+    .popup-content strong { color: #667eea; }
+  </style>
+</head>
+
+<body>
+<div id="container">
+  <div id="sidebar">
+    <div class="header">
+      <h1>🚚 Delivery Tracker</h1>
+      <p>Real-time route visualization (Admin + Pathway Enabled)</p>
+    </div>
+
+    <div class="stats">
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-value" id="totalOrders">0</div>
+          <div class="stat-label">Pending Orders</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="activeDeliveries">0</div>
+          <div class="stat-label">In Transit</div>
+        </div>
+      </div>
+
+      <div class="fleet-status">
+        <div class="fleet-title">🚲 Bikes</div>
+        <div id="bikeStatus"></div>
+      </div>
+
+      <div class="fleet-status">
+        <div class="fleet-title">🚐 Vans</div>
+        <div id="vanStatus"></div>
+      </div>
+
+      <div class="fleet-status">
+        <div class="fleet-title">🚛 Trucks</div>
+        <div id="truckStatus"></div>
+      </div>
+    </div>
+
+    <div class="orders-section">
+      <div class="orders-title">Active Orders</div>
+      <div id="ordersList"></div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+</div>
+
+<script>
+  // ----------------------------
+  // GLOBAL STATE
+  // ----------------------------
+  let map;
+
+  let orders = [];
+  let processedOrderIds = new Set();
+
+  let orderMarkers = [];
+  let routeLines = [];
+
+  let activeAnimations = new Map(); // orderIndex -> {interval, marker, polyline, vehicle}
+  let orderQueue = [];
+
+  // Loaded from Admin Config
+  let WAREHOUSES = {};         // id -> {lat, lon, name, active, radius_km, fleet}
+  let FLEET = {};              // id -> {bikes:[], vans:[], trucks:[]}
+  let warehouseMarkers = {};   // id -> Leaflet marker
+  let warehouseCircles = {};   // id -> Leaflet circle
+
+  // ----------------------------
+  // HELPERS
+  // ----------------------------
+  function haversineKm(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a =
+      Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+      Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
+  }
+
+  function getVehicleIcon(vehicleType) {
+    const icons = { 'Bike': '🏍️', 'Van': '🚐', 'Truck': '🚛' };
+    const colors = { 'Bike': '#10b981', 'Van': '#3b82f6', 'Truck': '#f59e0b' };
+
+    return L.divIcon({
+      html: `<div style="background: ${colors[vehicleType]}; width: 35px; height: 35px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 3px solid white; box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 18px;">${icons[vehicleType]}</div>`,
+      className: '',
+      iconSize: [35, 35]
+    });
+  }
+
+  function normalizeVehicleType(v) {
+    if (!v) return "Bike";
+    const x = v.toLowerCase();
+    if (x.includes("bike")) return "Bike";
+    if (x.includes("van")) return "Van";
+    if (x.includes("truck")) return "Truck";
+    return "Bike";
+  }
+
+  // Choose nearest ACTIVE warehouse (within radius)
+  function assignWarehouseToOrder(order) {
+    let best = null;
+    let bestDist = Infinity;
+
+    for (const [id, wh] of Object.entries(WAREHOUSES)) {
+      if (!wh.active) continue;
+
+      const d = haversineKm(wh.lat, wh.lon, order.customer_lat, order.customer_lon);
+      if (d <= wh.radius_km && d < bestDist) {
+        best = { id, wh, distance: d };
+        bestDist = d;
+      }
+    }
+
+    if (!best) return null;
+
+    order.warehouse_id = best.id;
+    order.warehouse_name = best.wh.name;
+    order.distance_km = best.distance;
+    return best.id;
+  }
+
+  // ----------------------------
+  // MAP INIT
+  // ----------------------------
+  function initMap() {
+    map = L.map('map').setView([18.5810, 73.7888], 11);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map);
+  }
+
+  // ----------------------------
+  // LOAD ADMIN CONFIG -> WAREHOUSES + FLEET
+  // ----------------------------
+  async function loadWarehouseConfig() {
+    try {
+      const res = await fetch('/api/warehouse_config?t=' + Date.now());
+      const config = await res.json();
+
+      WAREHOUSES = {};
+      for (const [id, wh] of Object.entries(config.warehouses || {})) {
+        WAREHOUSES[id] = {
+          name: wh.name,
+          lat: wh.lat,
+          lon: wh.lon,
+          active: !!wh.active,
+          radius_km: wh.radius_km ?? 50,
+          fleet: wh.fleet || { bikes: 0, vans: 0, trucks: 0 }
+        };
+      }
+
+      // Build fleet dynamically
+      FLEET = {};
+      for (const [id, wh] of Object.entries(WAREHOUSES)) {
+        FLEET[id] = { bikes: [], vans: [], trucks: [] };
+
+        const b = wh.fleet.bikes || 0;
+        const v = wh.fleet.vans || 0;
+        const t = wh.fleet.trucks || 0;
+
+        for (let i = 1; i <= b; i++) {
+          FLEET[id].bikes.push({
+            id: `${id.toUpperCase()}-BIKE-${i}`,
+            type: "Bike",
+            warehouse: id,
+            currentOrders: [],
+            maxOrders: 2,
+            available: true
+          });
+        }
+        for (let i = 1; i <= v; i++) {
+          FLEET[id].vans.push({
+            id: `${id.toUpperCase()}-VAN-${i}`,
+            type: "Van",
+            warehouse: id,
+            currentOrders: [],
+            maxOrders: 5,
+            available: true
+          });
+        }
+        for (let i = 1; i <= t; i++) {
+          FLEET[id].trucks.push({
+            id: `${id.toUpperCase()}-TRUCK-${i}`,
+            type: "Truck",
+            warehouse: id,
+            currentOrders: [],
+            maxOrders: 10,
+            available: true
+          });
+        }
+      }
+
+      updateWarehouseMarkers();
+      updateFleetStatus();
+    } catch (e) {
+      console.log("⚠️ Failed to load warehouse config:", e);
+    }
+  }
+
+  function updateWarehouseMarkers() {
+    Object.values(warehouseMarkers).forEach(m => map.removeLayer(m));
+    Object.values(warehouseCircles).forEach(c => map.removeLayer(c));
+    warehouseMarkers = {};
+    warehouseCircles = {};
+
+    for (const [id, wh] of Object.entries(WAREHOUSES)) {
+      if (!wh.active) continue;
+
+      const icon = L.divIcon({
+        html: `<div style="background: #ef4444; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 3px solid white; box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 20px;">🏭</div>`,
+        className: '',
+        iconSize: [40, 40]
+      });
+
+      const marker = L.marker([wh.lat, wh.lon], { icon })
+        .addTo(map)
+        .bindPopup(`<div class="popup-content"><strong>📍 ${wh.name}</strong><br>Radius: ${wh.radius_km} km</div>`);
+
+      const circle = L.circle([wh.lat, wh.lon], {
+        radius: wh.radius_km * 1000,
+        color: '#10b981',
+        fillColor: '#10b981',
+        fillOpacity: 0.08
+      }).addTo(map);
+
+      warehouseMarkers[id] = marker;
+      warehouseCircles[id] = circle;
+    }
+  }
+
+  // ----------------------------
+  // FLEET STATUS UI
+  // ----------------------------
+  function updateFleetStatus() {
+    const bikeStatus = document.getElementById('bikeStatus');
+    const vanStatus = document.getElementById('vanStatus');
+    const truckStatus = document.getElementById('truckStatus');
+
+    const allBikes = Object.values(FLEET).flatMap(x => x.bikes);
+    const allVans = Object.values(FLEET).flatMap(x => x.vans);
+    const allTrucks = Object.values(FLEET).flatMap(x => x.trucks);
+
+    bikeStatus.innerHTML = allBikes.map(v => {
+      const hasCapacity = v.currentOrders.length < v.maxOrders;
+      return `
+        <div class="vehicle-item ${hasCapacity ? 'vehicle-available' : 'vehicle-busy'}">
+          <span><span class="status-dot ${hasCapacity ? 'dot-available' : 'dot-busy'}"></span>${v.id}</span>
+          <span>${v.currentOrders.length}/${v.maxOrders}</span>
+        </div>
+      `;
+    }).join('');
+
+    vanStatus.innerHTML = allVans.map(v => {
+      const hasCapacity = v.currentOrders.length < v.maxOrders;
+      return `
+        <div class="vehicle-item ${hasCapacity ? 'vehicle-available' : 'vehicle-busy'}">
+          <span><span class="status-dot ${hasCapacity ? 'dot-available' : 'dot-busy'}"></span>${v.id}</span>
+          <span>${v.currentOrders.length}/${v.maxOrders}</span>
+        </div>
+      `;
+    }).join('');
+
+    truckStatus.innerHTML = allTrucks.map(v => {
+      const hasCapacity = v.currentOrders.length < v.maxOrders;
+      return `
+        <div class="vehicle-item ${hasCapacity ? 'vehicle-available' : 'vehicle-busy'}">
+          <span><span class="status-dot ${hasCapacity ? 'dot-available' : 'dot-busy'}"></span>${v.id}</span>
+          <span>${v.currentOrders.length}/${v.maxOrders}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ----------------------------
+  // DISPATCH
+  // ----------------------------
+  function getAvailableVehicle(vehicleType, warehouseId) {
+    const whFleet = FLEET[warehouseId];
+    if (!whFleet) return null;
+
+    let list = [];
+    if (vehicleType === "Bike") list = whFleet.bikes;
+    else if (vehicleType === "Van") list = whFleet.vans;
+    else list = whFleet.trucks;
+
+    return list.find(v => v.currentOrders.length < v.maxOrders) || null;
+  }
+
+  function processQueue() {
+    for (let i = orderQueue.length - 1; i >= 0; i--) {
+      const order = orderQueue[i];
+
+      if (!order.warehouse_id) {
+        const wh = assignWarehouseToOrder(order);
+        if (!wh) continue;
+      }
+
+      const vehicleType = normalizeVehicleType(order.vehicle);
+      const vehicle = getAvailableVehicle(vehicleType, order.warehouse_id);
+
+      if (vehicle) {
+        orderQueue.splice(i, 1);
+        vehicle.currentOrders.push(order.order_id);
+
+        if (vehicle.currentOrders.length >= vehicle.maxOrders) {
+          vehicle.available = false;
+        }
+
+        animateVehicle(order, order.orderIndex, vehicle);
+        updateFleetStatus();
+      }
+    }
+  }
+
+  // ----------------------------
+  // ANIMATION
+  // ----------------------------
+  async function animateVehicle(order, orderIndex, vehicle) {
+    if (activeAnimations.has(orderIndex)) return;
+
+    const wh = WAREHOUSES[order.warehouse_id];
+    if (!wh) return;
+
+    const start = [wh.lat, wh.lon];
+    const end = [order.customer_lat, order.customer_lon];
+
+    let routeCoordinates = [start, end];
+    let routeDuration = (order.eta_minutes || 20) * 60;
+
+    try {
+      const response = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${wh.lon},${wh.lat};${order.customer_lon},${order.customer_lat}?overview=full&geometries=geojson`
+      );
+      const data = await response.json();
+      if (data.routes && data.routes[0]) {
+        routeCoordinates = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        routeDuration = data.routes[0].duration;
+      }
+    } catch (e) {
+      console.log("OSRM unavailable, using direct route");
+    }
+
+    const marker = L.marker(start, { icon: getVehicleIcon(vehicle.type), zIndexOffset: 1000 }).addTo(map);
+
+    const polyline = L.polyline(routeCoordinates, {
+      color: vehicle.type === 'Bike' ? '#10b981' : vehicle.type === 'Van' ? '#3b82f6' : '#f59e0b',
+      weight: 5,
+      opacity: 0.8
+    }).addTo(map);
+
+    const totalSteps = routeCoordinates.length * 10;
+    const speedMultiplier = 20;
+    const stepDuration = (routeDuration * 1000 / totalSteps) / speedMultiplier;
+
+    let currentStep = 0;
+    let returning = false;
+
+    const interval = setInterval(() => {
+      currentStep++;
+
+      let coords = routeCoordinates;
+      if (returning) coords = [...routeCoordinates].reverse();
+
+      const segIndex = Math.floor(currentStep / 10);
+      const segProgress = (currentStep % 10) / 10;
+
+      if (segIndex >= coords.length - 1) {
+        if (!returning) {
+          returning = true;
+          currentStep = 0;
+
+          polyline.setStyle({ dashArray: '10,10', opacity: 0.5, color: '#9ca3af' });
+          return;
+        } else {
+          clearInterval(interval);
+          activeAnimations.delete(orderIndex);
+
+          const idx = vehicle.currentOrders.indexOf(order.order_id);
+          if (idx > -1) vehicle.currentOrders.splice(idx, 1);
+
+          vehicle.available = true;
+
+          map.removeLayer(marker);
+          map.removeLayer(polyline);
+
+          const oidx = orders.findIndex(o => o.order_id === order.order_id);
+          if (oidx !== -1) orders.splice(oidx, 1);
+
+          displayOrders();
+          updateStats();
+          updateFleetStatus();
+          processQueue();
+          return;
+        }
+      }
+
+      const a = coords[segIndex];
+      const b = coords[segIndex + 1];
+
+      const lat = a[0] + (b[0] - a[0]) * segProgress;
+      const lon = a[1] + (b[1] - a[1]) * segProgress;
+
+      marker.setLatLng([lat, lon]);
+    }, stepDuration);
+
+    activeAnimations.set(orderIndex, { interval, marker, polyline, vehicle });
+    updateStats();
+  }
+
+  // ----------------------------
+  // UI
+  // ----------------------------
+  function updateStats() {
+    document.getElementById('totalOrders').textContent = orders.length;
+    document.getElementById('activeDeliveries').textContent = activeAnimations.size;
+  }
+
+  function displayOrders() {
+    orderMarkers.forEach(m => map.removeLayer(m));
+    routeLines.forEach(l => map.removeLayer(l));
+    orderMarkers = [];
+    routeLines = [];
+
+    const bounds = [];
+
+    for (const wh of Object.values(WAREHOUSES)) {
+      if (wh.active) bounds.push([wh.lat, wh.lon]);
+    }
+
+    orders.forEach((order, idx) => {
+      if (activeAnimations.has(order.orderIndex)) return;
+
+      bounds.push([order.customer_lat, order.customer_lon]);
+
+      const icon = L.divIcon({
+        html: `<div style="background:#667eea; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:2px solid white; box-shadow:0 2px 6px rgba(0,0,0,0.3); color:white; font-weight:bold; font-size:12px;">${idx+1}</div>`,
+        className: '',
+        iconSize: [30, 30]
+      });
+
+      const marker = L.marker([order.customer_lat, order.customer_lon], { icon })
+        .addTo(map)
+        .bindPopup(`
+          <div class="popup-content">
+            <strong>${order.order_id}</strong><br>
+            Warehouse: ${order.warehouse_name || "Unassigned"}<br>
+            Vehicle: ${order.vehicle}<br>
+            Distance: ${(order.distance_km || 0).toFixed(2)} km<br>
+            ETA: ${order.eta_minutes || "-"} min<br>
+            Weight: ${order.weight_kg || "-"} kg<br>
+            Items: ${order.items || "-"}
+          </div>
+        `);
+
+      orderMarkers.push(marker);
+
+      if (order.warehouse_id && WAREHOUSES[order.warehouse_id]) {
+        const wh = WAREHOUSES[order.warehouse_id];
+        const line = L.polyline([[wh.lat, wh.lon], [order.customer_lat, order.customer_lon]], {
+          color: '#9ca3af',
+          weight: 2,
+          opacity: 0.5,
+          dashArray: '5,10'
+        }).addTo(map);
+        routeLines.push(line);
+      }
+    });
+
+    if (bounds.length > 1) {
+      map.fitBounds(bounds, { padding: [50, 50] });
+    }
+
+    renderOrdersList();
+    updateStats();
+    updateFleetStatus();
+  }
+
+  function renderOrdersList() {
+    const list = document.getElementById('ordersList');
+    list.innerHTML = '';
+
+    const queuedOrders = orders.filter(o => orderQueue.some(q => q.order_id === o.order_id));
+    const activeOrders = orders.filter(o => activeAnimations.has(o.orderIndex));
+
+    [...activeOrders, ...queuedOrders].forEach(order => {
+      const card = document.createElement('div');
+      card.className = 'order-card';
+
+      const isAnimating = activeAnimations.has(order.orderIndex);
+      const isQueued = orderQueue.some(q => q.order_id === order.order_id);
+      const queuePos = orderQueue.findIndex(q => q.order_id === order.order_id) + 1;
+
+      card.innerHTML = `
+        <div class="order-header">
+          <div class="order-id">${order.order_id}</div>
+          <div class="vehicle-badge vehicle-${normalizeVehicleType(order.vehicle).toLowerCase()}">${normalizeVehicleType(order.vehicle)}</div>
+        </div>
+        <div class="order-detail">📍 ${(order.distance_km || 0).toFixed(2)} km • ⏱️ ${order.eta_minutes || "-"} min</div>
+        <div class="order-detail">📦 ${order.weight_kg || "-"} kg • ${(order.items || "").split('|').filter(Boolean).length} items</div>
+        <div class="order-detail" style="margin-top:8px; color:${isAnimating ? '#10b981' : '#f59e0b'}; font-weight:600;">
+          ${isAnimating ? '🚀 In Transit' : isQueued ? `⏳ Queued (#${queuePos})` : '✓ Pending'}
+        </div>
+      `;
+
+      card.addEventListener('click', () => {
+        map.setView([order.customer_lat, order.customer_lon], 14);
+      });
+
+      list.appendChild(card);
+    });
+  }
+
+  // ----------------------------
+  // LOAD ORDERS (Pathway output)
+  // ----------------------------
+  async function loadOrders() {
+    try {
+      const response = await fetch('/api/orders?t=' + Date.now());
+      const text = await response.text();
+      if (!text.trim()) return;
+
+      const lines = text.trim().split('\n');
+      const newOrders = [];
+
+      for (const line of lines) {
+        try {
+          const order = JSON.parse(line);
+          if (!processedOrderIds.has(order.order_id)) {
+            order.orderIndex = orders.length + newOrders.length;
+
+            order.customer_lat = parseFloat(order.customer_lat);
+            order.customer_lon = parseFloat(order.customer_lon);
+            order.vehicle = normalizeVehicleType(order.vehicle);
+
+            // If pipeline didn't assign warehouse, map can still assign
+            if (!order.warehouse_id) {
+              const wh = assignWarehouseToOrder(order);
+              if (!wh) {
+                order.warehouse_id = null;
+                order.warehouse_name = "No Active Warehouse In Radius";
+              }
+            }
+
+            newOrders.push(order);
+            processedOrderIds.add(order.order_id);
+          }
+        } catch (e) {}
+      }
+
+      if (newOrders.length > 0) {
+        orders.push(...newOrders);
+        for (const o of newOrders) orderQueue.push(o);
+
+        displayOrders();
+        processQueue();
+      }
+    } catch (e) {
+      console.log("Waiting for orders...");
+    }
+  }
+
+  // ----------------------------
+  // INIT
+  // ----------------------------
+  initMap();
+  loadWarehouseConfig();
+  loadOrders();
+  updateStats();
+
+  setInterval(loadWarehouseConfig, 5000);
+  setInterval(loadOrders, 2000);
+  setInterval(processQueue, 1000);
+</script>
+</body>
+</html>

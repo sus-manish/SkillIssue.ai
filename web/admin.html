@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Warehouse Management</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 1400px; margin: 0 auto; }
+    .header {
+      background: white;
+      padding: 30px;
+      border-radius: 16px;
+      margin-bottom: 20px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+    }
+    .header h1 { font-size: 32px; color: #1f2937; margin-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .panel {
+      background: white;
+      padding: 30px;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+    }
+    .panel h2 { font-size: 24px; color: #1f2937; margin-bottom: 20px; }
+    .warehouse-card {
+      background: #f9fafb;
+      border: 2px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 15px;
+    }
+    .warehouse-card.active { border-color: #10b981; background: #ecfdf5; }
+    .warehouse-card.inactive { border-color: #ef4444; background: #fee2e2; opacity: 0.7; }
+    .warehouse-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+    .warehouse-name { font-size: 18px; font-weight: 600; color: #1f2937; }
+    .toggle-btn {
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toggle-btn.active { background: #10b981; color: white; }
+    .toggle-btn.inactive { background: #ef4444; color: white; }
+    .warehouse-details { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+    .detail-item { font-size: 14px; color: #6b7280; }
+    .detail-item strong { color: #1f2937; }
+    .fleet-config { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    .fleet-item { text-align: center; }
+    .fleet-item label { display: block; font-size: 12px; color: #6b7280; margin-bottom: 5px; }
+    .fleet-item input {
+      width: 100%;
+      padding: 8px;
+      border: 2px solid #e5e7eb;
+      border-radius: 6px;
+      text-align: center;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .actions { display: flex; gap: 10px; margin-top: 15px; }
+    .btn {
+      flex: 1;
+      padding: 10px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: #667eea; color: white; }
+    .btn-danger { background: #ef4444; color: white; }
+    .add-warehouse {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 15px;
+      border-radius: 12px;
+      border: none;
+      width: 100%;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 20px;
+    }
+    #map { height: 600px; border-radius: 12px; }
+    .form-group { margin-bottom: 15px; }
+    .form-group label { display: block; font-size: 14px; font-weight: 600; color: #1f2937; margin-bottom: 5px; }
+    .form-group input {
+      width: 100%;
+      padding: 10px;
+      border: 2px solid #e5e7eb;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal.show { display: flex; }
+    .modal-content {
+      background: white;
+      padding: 30px;
+      border-radius: 16px;
+      max-width: 500px;
+      width: 90%;
+    }
+    .modal-header { font-size: 24px; font-weight: 600; margin-bottom: 20px; }
+    .save-btn {
+      background: #10b981;
+      color: white;
+      padding: 12px 24px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+      font-size: 16px;
+      margin-top: 20px;
+    }
+  </style>
+</head>
+
+<body>
+<div class="container">
+  <div class="header">
+    <h1>🏭 Warehouse Management Panel</h1>
+    <p>Manage warehouses, configure fleets, and control service areas</p>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>Active Warehouses</h2>
+        <button class="add-warehouse" onclick="openAddWarehouse()">+ Add New Warehouse</button>
+        <div id="warehouseList"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <h2>Warehouse Locations</h2>
+        <div id="map"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="addWarehouseModal">
+  <div class="modal-content">
+    <div class="modal-header">Add New Warehouse</div>
+
+    <div class="form-group">
+      <label>Warehouse Name</label>
+      <input type="text" id="newWarehouseName" placeholder="e.g., Kothrud Warehouse">
+    </div>
+
+    <div class="form-group">
+      <label>Latitude</label>
+      <input type="number" step="0.0001" id="newWarehouseLat" placeholder="18.5074">
+    </div>
+
+    <div class="form-group">
+      <label>Longitude</label>
+      <input type="number" step="0.0001" id="newWarehouseLon" placeholder="73.8077">
+    </div>
+
+    <div class="form-group">
+      <label>Service Radius (km)</label>
+      <input type="number" id="newWarehouseRadius" value="100">
+    </div>
+
+    <div class="form-group">
+      <label>Fleet Configuration</label>
+      <div class="fleet-config">
+        <div class="fleet-item">
+          <label>🏍️ Bikes</label>
+          <input type="number" id="newBikes" value="2">
+        </div>
+        <div class="fleet-item">
+          <label>🚐 Vans</label>
+          <input type="number" id="newVans" value="2">
+        </div>
+        <div class="fleet-item">
+          <label>🚛 Trucks</label>
+          <input type="number" id="newTrucks" value="1">
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px;">
+      <button class="btn btn-danger" style="flex:1;" onclick="closeAddWarehouse()">Cancel</button>
+      <button class="save-btn" style="flex:2;" onclick="addWarehouse()">Add Warehouse</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let map;
+  let warehouseMarkers = {};
+  let config = { warehouses: {} };
+
+  function initMap() {
+    map = L.map('map').setView([18.5810, 73.7888], 11);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map);
+  }
+
+  async function loadConfig() {
+    try {
+      const response = await fetch('/api/warehouse_config?t=' + Date.now());
+      config = await response.json();
+    } catch (e) {
+      console.log("Config load failed, using fallback");
+      config = {
+        warehouses: {
+          sarasbaug: {
+            name: "Sarasbaug Warehouse",
+            lat: 18.5074,
+            lon: 73.8077,
+            active: true,
+            radius_km: 100,
+            fleet: { bikes: 2, vans: 2, trucks: 1 }
+          }
+        }
+      };
+    }
+    renderWarehouses();
+    updateMap();
+  }
+
+  function renderWarehouses() {
+    const list = document.getElementById('warehouseList');
+    list.innerHTML = '';
+
+    Object.keys(config.warehouses).forEach(id => {
+      const wh = config.warehouses[id];
+      const card = document.createElement('div');
+      card.className = `warehouse-card ${wh.active ? 'active' : 'inactive'}`;
+
+      card.innerHTML = `
+        <div class="warehouse-header">
+          <div class="warehouse-name">${wh.name}</div>
+          <button class="toggle-btn ${wh.active ? 'active' : 'inactive'}" onclick="toggleWarehouse('${id}')">
+            ${wh.active ? '✓ Active' : '✗ Inactive'}
+          </button>
+        </div>
+
+        <div class="warehouse-details">
+          <div class="detail-item"><strong>Location:</strong> ${wh.lat.toFixed(4)}, ${wh.lon.toFixed(4)}</div>
+          <div class="detail-item">
+            <strong>Radius:</strong>
+            <input type="number" value="${wh.radius_km}" onchange="updateRadius('${id}', this.value)"
+              style="width:60px; padding:2px; text-align:center;"> km
+          </div>
+        </div>
+
+        <div class="fleet-config">
+          <div class="fleet-item">
+            <label>🏍️ Bikes</label>
+            <input type="number" value="${wh.fleet.bikes}" onchange="updateFleet('${id}', 'bikes', this.value)">
+          </div>
+          <div class="fleet-item">
+            <label>🚐 Vans</label>
+            <input type="number" value="${wh.fleet.vans}" onchange="updateFleet('${id}', 'vans', this.value)">
+          </div>
+          <div class="fleet-item">
+            <label>🚛 Trucks</label>
+            <input type="number" value="${wh.fleet.trucks}" onchange="updateFleet('${id}', 'trucks', this.value)">
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" onclick="saveConfig()">💾 Save Changes</button>
+          <button class="btn btn-danger" onclick="deleteWarehouse('${id}')">🗑️ Delete</button>
+        </div>
+      `;
+
+      list.appendChild(card);
+    });
+  }
+
+  function updateMap() {
+    Object.values(warehouseMarkers).forEach(m => map.removeLayer(m));
+    warehouseMarkers = {};
+
+    Object.keys(config.warehouses).forEach(id => {
+      const wh = config.warehouses[id];
+      if (!wh.active) return;
+
+      const icon = L.divIcon({
+        html: `<div style="background:#10b981; width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:3px solid white; box-shadow:0 2px 8px rgba(0,0,0,0.3); font-size:20px;">🏭</div>`,
+        className: '',
+        iconSize: [40, 40]
+      });
+
+      const marker = L.marker([wh.lat, wh.lon], { icon }).addTo(map);
+      marker.bindPopup(`
+        <strong>${wh.name}</strong><br>
+        Radius: ${wh.radius_km} km<br>
+        Fleet: ${wh.fleet.bikes}🏍️ ${wh.fleet.vans}🚐 ${wh.fleet.trucks}🚛
+      `);
+
+      L.circle([wh.lat, wh.lon], {
+        radius: wh.radius_km * 1000,
+        color: '#10b981',
+        fillColor: '#10b981',
+        fillOpacity: 0.1
+      }).addTo(map);
+
+      warehouseMarkers[id] = marker;
+    });
+  }
+
+  function toggleWarehouse(id) {
+    config.warehouses[id].active = !config.warehouses[id].active;
+    renderWarehouses();
+    updateMap();
+  }
+
+  function updateFleet(id, type, count) {
+    config.warehouses[id].fleet[type] = parseInt(count);
+  }
+
+  function updateRadius(id, radius) {
+    config.warehouses[id].radius_km = parseInt(radius);
+    updateMap();
+  }
+
+  function deleteWarehouse(id) {
+    if (confirm(`Delete ${config.warehouses[id].name}?`)) {
+      delete config.warehouses[id];
+      renderWarehouses();
+      updateMap();
+      saveConfig();
+    }
+  }
+
+  function openAddWarehouse() {
+    document.getElementById('addWarehouseModal').classList.add('show');
+  }
+
+  function closeAddWarehouse() {
+    document.getElementById('addWarehouseModal').classList.remove('show');
+  }
+
+  function addWarehouse() {
+    const name = document.getElementById('newWarehouseName').value;
+    const lat = parseFloat(document.getElementById('newWarehouseLat').value);
+    const lon = parseFloat(document.getElementById('newWarehouseLon').value);
+    const radius = parseInt(document.getElementById('newWarehouseRadius').value);
+    const bikes = parseInt(document.getElementById('newBikes').value);
+    const vans = parseInt(document.getElementById('newVans').value);
+    const trucks = parseInt(document.getElementById('newTrucks').value);
+
+    if (!name || !lat || !lon) {
+      alert("Please fill all fields");
+      return;
+    }
+
+    const id = name.toLowerCase().replace(/\s+/g, "_");
+
+    config.warehouses[id] = {
+      name, lat, lon,
+      active: true,
+      radius_km: radius,
+      fleet: { bikes, vans, trucks }
+    };
+
+    closeAddWarehouse();
+    renderWarehouses();
+    updateMap();
+    saveConfig();
+  }
+
+  async function saveConfig() {
+    try {
+      await fetch('/api/save_warehouse_config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config)
+      });
+      alert("✅ Saved successfully!");
+    } catch (e) {
+      alert("⚠️ Save failed!");
+    }
+  }
+
+  initMap();
+  loadConfig();
+</script>
+</body>
+</html>

@@ -30,7 +30,23 @@ The system uses a sophisticated data pipeline powered by the Pathway Streaming E
 - Processing Layer: Performs stream joins (GPS + Traffic), computes ETAs with rolling windows, and detects anomalies like route deviations.
 - Output Layer: Powers live dashboards via WebSockets, sends push notifications, and feeds a Document Store for RAG-based customer queries.
 
-## Key Innovations & Pathway Advantages
+### System Architecture
+producer.py → generates orders
+pipeline.py → assigns warehouse + vehicle
+server.py → serves map UI
+browser → displays live simulation
+
+### What this does
+This system mimics how companies like Amazon, Flipkart, or Swiggy manage logistics:
+- Orders are generated in real time
+- Each order is placed within a 50 km radius of a warehouse
+- The nearest warehouse is selected
+- A delivery vehicle (Bike / Van / Truck) is assigned
+- ETA is calculated based on distance
+- Deliveries appear on a live map
+- Orders disappear once delivered
+
+## Key innovations & Pathway advantages
 - Unified RAG: Pathway’s built-in Document Store keeps the AI assistant synchronized with live data automatically, removing the need for an external vector database.
 - Scalability: Supports 300+ connectors and maintains data integrity through exactly-once semantics.
 - Proven Efficiency: Similar implementations (e.g., La Poste) have shown up to a 50% cost reduction.

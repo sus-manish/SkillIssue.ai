@@ -56,7 +56,11 @@ This system mimics how companies like Amazon, Flipkart, or Swiggy manage logisti
 
 ## How to run our file
 In the main folder->
+
 Paste/type in the terminal: python src/app.py
+
 OR
+
 Inside the src folder->
+
 Paste/type in the terminal: python app.py

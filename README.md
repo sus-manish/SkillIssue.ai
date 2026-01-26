@@ -53,3 +53,10 @@ This system mimics how companies like Amazon, Flipkart, or Swiggy manage logisti
 - Unified RAG: Pathway’s built-in Document Store keeps the AI assistant synchronized with live data automatically, removing the need for an external vector database.
 - Scalability: Supports 300+ connectors and maintains data integrity through exactly-once semantics.
 - Proven Efficiency: Similar implementations (e.g., La Poste) have shown up to a 50% cost reduction.
+
+## How to run our file
+In the main folder->
+Paste/type in the terminal: python src/app.py
+OR
+Inside the src folder->
+Paste/type in the terminal: python app.py
